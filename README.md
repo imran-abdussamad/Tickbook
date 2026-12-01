@@ -2,18 +2,48 @@
 
 **An on-chain central limit order book built for Monad.**
 
-Tickbook is a trading project focused on bringing an order-book trading model on-chain. Its stated scope includes:
+Tickbook is a spot-trading project for ERC-20 token pairs such as WETH/USDC. Its goal is to provide fully on-chain price-time priority matching, partial fills, order cancellation, batch order submission, and a live trading interface.
 
-- **Price-time priority matching** — orders are matched according to price and arrival priority.
-- **Batch orders** — support for submitting multiple orders as a batch.
-- **Live trading interface** — a user-facing interface for interacting with the order book.
+## Current implementation status
 
-## Project scope
+The initial development branch contains:
 
-The project is described as a fully on-chain central limit order book on the Monad network.
+- the proposed protocol architecture;
+- a Foundry project configuration;
+- an initial market registry;
+- an ERC-20 deposit and withdrawal balance ledger;
+- starter unit tests and a Solidity CI workflow.
 
-## Repository status
+The order book, matching engine, order lifecycle, and production deployment are not implemented yet. No live contract addresses are published.
 
-This repository currently contains the project overview only. Smart-contract source, frontend implementation, deployment addresses, setup instructions and test commands have not yet been published here.
+## Architecture
 
-Those details should be added when the corresponding implementation is available in this repository. No contract addresses or live trading links are listed until they can be verified.
+Read [the Tickbook architecture](docs/architecture.md) for the proposed market model, price representation, matching rules, custody and settlement design, security requirements, and implementation sequence.
+
+## Development
+
+Requirements:
+
+- [Foundry](https://book.getfoundry.sh/)
+- Solidity compiler 0.8.28 (installed by Foundry)
+- OpenZeppelin Contracts 5.2.0
+- forge-std 1.9.7
+
+Install the pinned dependencies:
+
+```bash
+forge install OpenZeppelin/openzeppelin-contracts@v5.2.0
+forge install foundry-rs/forge-std@v1.9.7
+```
+
+Build and run tests:
+
+```bash
+forge build
+forge test -vvv
+forge fmt --check
+```
+
+## Important
+
+The current code is an early development foundation, not an audited or production-ready exchange. Use test tokens and local/test networks only until the matching engine, invariant tests, security review, and deployment verification are complete.
