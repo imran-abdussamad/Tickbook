@@ -1,0 +1,15 @@
+# Foundry
+out/
+cache/
+broadcast/
+forge-cache/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Frontend/build artefacts
+node_modules/
+dist/
+.next/
