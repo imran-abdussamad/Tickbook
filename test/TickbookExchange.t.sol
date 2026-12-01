@@ -157,7 +157,7 @@ contract TickbookExchangeTest is Test {
 
     function testFeeRatesCannotExceedProtocolCap() public {
         vm.expectRevert(TickbookExchange.MarketFeeTooHigh.selector);
-        exchange.setMarketFees(marketId, TickbookExchange.MAX_FEE_BPS() + 1, 0);
+        exchange.setMarketFees(marketId, exchange.MAX_FEE_BPS() + 1, 0);
     }
 
     function testNonOwnerCannotChangeTokenConfiguration() public {
