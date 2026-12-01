@@ -8,7 +8,7 @@ This document is the implementation baseline. It describes the intended MVP; it 
 
 ## 1. Product definition
 
-Tickbook is a non-custodial-at-the-user-interface, on-chain order-book exchange. The protocol holds deposited ERC-20 assets in an exchange contract while they are available, reserved for open orders, or credited after a trade. Users retain control of when to deposit and withdraw. Matching and settlement accounting happen on-chain.
+Tickbook is an on-chain order-book exchange with a user-controlled smart-contract escrow model. The protocol holds deposited ERC-20 assets in an exchange contract while they are available, reserved for open orders, or credited after a trade. Users choose when to deposit and withdraw. Matching and settlement accounting happen on-chain.
 
 A market is an explicitly ordered pair:
 
@@ -74,7 +74,7 @@ Each market stores at least:
 - configured token decimals;
 - price tick;
 - base-quantity lot size;
-- minimum order size or notional;
+- minimum base quantity and quote-token notional;
 - maker and taker fee rates;
 - market enabled/disabled status.
 
@@ -191,7 +191,7 @@ For each supported token, the exchange's actual token balance must cover all use
 
 ## 9. Fees and administration
 
-Fees are denominated in the quote asset. The initial implementation caps maker and taker rates at 100 basis points (1%) per market. Revisit this cap through an explicit protocol decision before production deployment.
+Fees are denominated in the quote asset. The initial implementation caps each maker and taker rate at 100 basis points (1%) per market. Both sides of a trade may pay a fee. Revisit the fee schedule and cap through an explicit protocol decision before production deployment.
 
 - A buyer pays their fee in addition to trade notional.
 - A seller pays their fee by receiving trade notional less the fee.
