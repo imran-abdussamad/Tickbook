@@ -110,7 +110,7 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
         if (!quoteConfig.enabled) revert TokenNotEnabled(quoteToken);
 
         if (
-            priceTickX18 == 0 || lotSize == 0 || minBaseAmount == 0
+            priceTickX18 == 0 || lotSize == 0 || minBaseAmount == 0 || minQuoteNotional == 0
                 || minBaseAmount % lotSize != 0
         ) {
             revert InvalidMarketParameters();
