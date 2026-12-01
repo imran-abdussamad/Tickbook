@@ -191,7 +191,7 @@ For each supported token, the exchange's actual token balance must cover all use
 
 ## 9. Fees and administration
 
-Fees are denominated in the quote asset. The market configuration defines maker and taker rates, subject to a protocol-wide maximum fee bound selected before implementation.
+Fees are denominated in the quote asset. The initial implementation caps maker and taker rates at 100 basis points (1%) per market. Revisit this cap through an explicit protocol decision before production deployment.
 
 - A buyer pays their fee in addition to trade notional.
 - A seller pays their fee by receiving trade notional less the fee.
