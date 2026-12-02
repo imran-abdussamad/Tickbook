@@ -86,6 +86,7 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
         uint256 executedQuoteAmount;
         uint256 lockedBaseRemaining;
         uint256 lockedQuoteRemaining;
+        uint256 roundingBufferRemaining;
         uint256 makerQuoteFilled;
         uint256 takerQuoteFilled;
         uint256 makerFeePaid;
@@ -508,6 +509,7 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
             availableBalances[trader][market.quoteToken] -= reserve;
             lockedBalances[trader][market.quoteToken] += reserve;
             order.lockedQuoteRemaining = reserve;
+            order.roundingBufferRemaining = _quoteRoundingBuffer(maxFeeBps);
         }
 
         emit OrderPlaced(
@@ -646,14 +648,16 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
             taker.remainingBaseAmount,
             false
         );
+        uint256 buyOrderId = buyIsMaker ? makerOrderId : takerOrderId;
+        uint256 sellOrderId = sellIsMaker ? makerOrderId : takerOrderId;
         emit Trade(
             taker.marketId,
             makerOrderId,
             takerOrderId,
             maker.owner,
             taker.owner,
-            buyOrder == maker ? makerOrderId : takerOrderId,
-            sellOrder == maker ? makerOrderId : takerOrderId,
+            buyOrderId,
+            sellOrderId,
             executionPrice,
             fillAmount,
             quoteAmount
@@ -677,11 +681,25 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
         if (oldLocked < actualCost) revert InsufficientLockedBalance();
 
         uint256 newLocked = oldLocked - actualCost;
-        uint256 requiredForRemainder =
-            _quoteReserve(remainingAfterFill, buyer.priceX18, _maxFee(buyer));
-        if (newLocked < requiredForRemainder) revert InsufficientLockedBalance();
+        uint256 requiredBaseReserve =
+            _quoteReserveBase(remainingAfterFill, buyer.priceX18, _maxFee(buyer));
+        uint256 bufferRemaining = remainingAfterFill == 0
+            ? 0
+            : buyer.roundingBufferRemaining;
+        uint256 requiredForRemainder = requiredBaseReserve + bufferRemaining;
+
+        // Fee rounding is accumulated separately for maker and taker fills.
+        // Consume the small per-order buffer only if those two rounded buckets
+        // require more than the remaining base reserve.
+        if (newLocked < requiredForRemainder) {
+            uint256 shortfall = requiredForRemainder - newLocked;
+            if (shortfall > bufferRemaining) revert InsufficientLockedBalance();
+            bufferRemaining -= shortfall;
+            requiredForRemainder -= shortfall;
+        }
 
         uint256 refund = newLocked - requiredForRemainder;
+        buyer.roundingBufferRemaining = bufferRemaining;
         buyer.lockedQuoteRemaining = requiredForRemainder;
         lockedBalances[buyer.owner][quoteToken] -= actualCost + refund;
         if (refund != 0) {
@@ -721,12 +739,23 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
         pure
         returns (uint256)
     {
-        if (baseAmount == 0) return 0;
+        return _quoteReserveBase(baseAmount, priceX18, maxFeeBps)
+            + _quoteRoundingBuffer(maxFeeBps);
+    }
 
+    function _quoteReserveBase(uint128 baseAmount, uint128 priceX18, uint16 maxFeeBps)
+        private
+        pure
+        returns (uint256)
+    {
+        if (baseAmount == 0) return 0;
         uint256 notional = _mulDivUp(baseAmount, priceX18, WAD);
         uint256 feeReserve = _mulDivUp(notional, maxFeeBps, BPS);
-        uint256 roundingBuffer = maxFeeBps == 0 ? 0 : FEE_ROUNDING_BUFFER;
-        return notional + feeReserve + roundingBuffer;
+        return notional + feeReserve;
+    }
+
+    function _quoteRoundingBuffer(uint16 maxFeeBps) private pure returns (uint256) {
+        return maxFeeBps == 0 ? 0 : FEE_ROUNDING_BUFFER;
     }
 
     function _maxFee(Order storage order) private view returns (uint16) {
