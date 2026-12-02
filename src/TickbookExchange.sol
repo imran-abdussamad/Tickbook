@@ -550,7 +550,7 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
 
     function _matchIncomingOrder(uint256 incomingOrderId) private {
         Order storage incoming = _orders[incomingOrderId];
-        uint256 matches;
+        uint256 matches = 0;
 
         while (
             incoming.remainingBaseAmount != 0 && matches < MAX_MATCHES_PER_ORDER
