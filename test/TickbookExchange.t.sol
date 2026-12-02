@@ -730,6 +730,36 @@ contract TickbookExchangeTest is Test {
         assertEq(exchange.availableBalances(alice, address(quoteToken)), 3_100_000_000);
     }
 
+
+    function testPartialBuyFillReleasesPriceImprovementButKeepsRemainderReserve() public {
+        _deposit(alice, baseToken, ONE_BASE);
+        _deposit(bob, quoteToken, 6e9);
+
+        vm.prank(alice);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_2900,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(bob);
+        uint256 bidId = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            uint128(2e18),
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        TickbookExchange.Order memory bid = exchange.getOrder(bidId);
+        assertEq(bid.remainingBaseAmount, ONE_BASE);
+        assertTrue(bid.resting);
+        assertEq(exchange.lockedBalances(bob, address(quoteToken)), 3e9);
+        assertEq(exchange.availableBalances(bob, address(quoteToken)), 100_000_000);
+    }
+
     function _deposit(address user, MockERC20 token, uint256 amount) internal {
         token.mint(user, amount);
         vm.startPrank(user);

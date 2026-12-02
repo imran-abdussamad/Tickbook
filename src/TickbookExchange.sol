@@ -567,6 +567,13 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
             if (makerOrderId == 0) revert BookInvariantViolation();
 
             Order storage maker = _orders[makerOrderId];
+            if (
+                !maker.resting || maker.status != OrderStatus.Open
+                    || maker.remainingBaseAmount == 0 || maker.marketId != incoming.marketId
+                    || maker.side == incoming.side || maker.priceX18 != bestOpposite
+            ) {
+                revert BookInvariantViolation();
+            }
             if (maker.owner == incoming.owner) {
                 _cancelIncomingRemainder(
                     incomingOrderId, CancelReason.SelfTradePrevention
@@ -591,6 +598,12 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
     ) private {
         Order storage taker = _orders[takerOrderId];
         Order storage maker = _orders[makerOrderId];
+        if (
+            !maker.resting || maker.status != OrderStatus.Open
+                || maker.marketId != taker.marketId || maker.side == taker.side
+        ) {
+            revert BookInvariantViolation();
+        }
         bool buyIsMaker = maker.side == Side.Buy;
         bool sellIsMaker = maker.side == Side.Sell;
         uint256 buyOrderId = buyIsMaker ? makerOrderId : takerOrderId;
