@@ -591,15 +591,17 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
     ) private {
         Order storage taker = _orders[takerOrderId];
         Order storage maker = _orders[makerOrderId];
-        Order storage buyOrder = maker.side == Side.Buy ? maker : taker;
-        Order storage sellOrder = maker.side == Side.Sell ? maker : taker;
+        bool buyIsMaker = maker.side == Side.Buy;
+        bool sellIsMaker = maker.side == Side.Sell;
+        uint256 buyOrderId = buyIsMaker ? makerOrderId : takerOrderId;
+        uint256 sellOrderId = sellIsMaker ? makerOrderId : takerOrderId;
+        Order storage buyOrder = _orders[buyOrderId];
+        Order storage sellOrder = _orders[sellOrderId];
         Market storage market = _markets[taker.marketId];
 
         uint256 quoteAmount = Math.mulDiv(fillAmount, executionPrice, WAD);
         if (quoteAmount == 0) revert ZeroQuoteFill();
 
-        bool buyIsMaker = maker.side == Side.Buy;
-        bool sellIsMaker = maker.side == Side.Sell;
         uint256 buyerFee = _accrueFee(buyOrder, quoteAmount, buyIsMaker);
         uint256 sellerFee = _accrueFee(sellOrder, quoteAmount, sellIsMaker);
 
@@ -648,8 +650,6 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
             taker.remainingBaseAmount,
             false
         );
-        uint256 buyOrderId = buyIsMaker ? makerOrderId : takerOrderId;
-        uint256 sellOrderId = sellIsMaker ? makerOrderId : takerOrderId;
         emit Trade(
             taker.marketId,
             makerOrderId,
@@ -770,6 +770,7 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
             if (amount != 0) {
                 address quoteToken = _markets[order.marketId].quoteToken;
                 order.lockedQuoteRemaining = 0;
+                order.roundingBufferRemaining = 0;
                 lockedBalances[order.owner][quoteToken] -= amount;
                 availableBalances[order.owner][quoteToken] += amount;
             }
