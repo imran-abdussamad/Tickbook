@@ -34,7 +34,7 @@ library TickbookPriceTree {
         if (targetId == 0) revert MissingPriceKey();
 
         Node storage target = self.nodes[targetId];
-        uint128 successorKey;
+        uint128 successorKey = 0;
         if (target.left != 0 && target.right != 0) {
             successorKey = _minimumKey(self, target.right);
         }
