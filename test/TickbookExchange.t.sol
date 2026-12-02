@@ -628,6 +628,108 @@ contract TickbookExchangeTest is Test {
         assertEq(baseToken.balanceOf(alice), ONE_BASE);
     }
 
+
+    function testAvlIndexRemainsOrderedAfterDeletingAnInternalPrice() public {
+        address[6] memory sellers = [
+            alice,
+            bob,
+            carol,
+            makeAddr("dave"),
+            makeAddr("erin"),
+            makeAddr("frank")
+        ];
+        uint128[6] memory prices = [
+            PRICE_3000,
+            PRICE_2900,
+            PRICE_3100,
+            uint128(2_800_000_000),
+            uint128(3_200_000_000),
+            uint128(2_950_000_000)
+        ];
+        uint256[6] memory orderIds;
+
+        for (uint256 i; i < sellers.length; ++i) {
+            _deposit(sellers[i], baseToken, ONE_BASE);
+            vm.prank(sellers[i]);
+            orderIds[i] = exchange.placeLimitOrder(
+                marketId,
+                TickbookExchange.Side.Sell,
+                prices[i],
+                ONE_BASE,
+                TickbookExchange.TimeInForce.GTC
+            );
+        }
+
+        // This insertion order makes the 3,000 price an internal AVL node.
+        vm.prank(sellers[0]);
+        exchange.cancelOrder(orderIds[0]);
+        (bool exists, uint128 bestPrice,,) =
+            exchange.getBestPrice(marketId, TickbookExchange.Side.Sell);
+        assertTrue(exists);
+        assertEq(bestPrice, 2_800_000_000);
+
+        vm.prank(sellers[3]);
+        exchange.cancelOrder(orderIds[3]);
+        (exists, bestPrice,,) =
+            exchange.getBestPrice(marketId, TickbookExchange.Side.Sell);
+        assertTrue(exists);
+        assertEq(bestPrice, PRICE_2900);
+
+        vm.prank(sellers[1]);
+        exchange.cancelOrder(orderIds[1]);
+        (exists, bestPrice,,) =
+            exchange.getBestPrice(marketId, TickbookExchange.Side.Sell);
+        assertTrue(exists);
+        assertEq(bestPrice, 2_950_000_000);
+    }
+
+    function testSellTakerMatchesHighestBidFirst() public {
+        _deposit(bob, quoteToken, 2_900_000_000);
+        _deposit(carol, quoteToken, 3_100_000_000);
+        _deposit(alice, baseToken, ONE_BASE);
+
+        vm.prank(bob);
+        uint256 lowerBid = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_2900,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(carol);
+        uint256 higherBid = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3100,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(alice);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_2900,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        assertEq(
+            uint256(exchange.getOrder(higherBid).status),
+            uint256(TickbookExchange.OrderStatus.Filled)
+        );
+        assertEq(
+            uint256(exchange.getOrder(lowerBid).status),
+            uint256(TickbookExchange.OrderStatus.Open)
+        );
+        (bool exists, uint128 bestBid,,) =
+            exchange.getBestPrice(marketId, TickbookExchange.Side.Buy);
+        assertTrue(exists);
+        assertEq(bestBid, PRICE_2900);
+        assertEq(exchange.availableBalances(alice, address(quoteToken)), 3_100_000_000);
+    }
+
     function _deposit(address user, MockERC20 token, uint256 amount) internal {
         token.mint(user, amount);
         vm.startPrank(user);

@@ -14,7 +14,7 @@ The development branch includes:
 - maker-price matching with partial fills;
 - internal ERC-20 escrow accounting and withdrawals;
 - cancellation, self-trade prevention, and bounded atomic batches;
-- maker/taker fee snapshots and settlement events;
+- maker/taker fee snapshots, settlement events, and reserve refunds;
 - Foundry tests and a GitHub Actions workflow.
 
 The contracts are early-stage and have not yet been audited or deployed. No live contract addresses are published. The frontend and indexer are not implemented in this branch.

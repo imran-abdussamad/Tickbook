@@ -17,7 +17,7 @@ Tickbook is a spot exchange for explicitly configured ERC-20 pairs such as WETH/
 - Price-time priority matching at the resting maker price.
 - Partial fills, order cancellation, self-trade prevention, and bounded atomic order batches.
 - Internal settlement with maker/taker fee snapshots and escrow refunds.
-- Foundry unit tests and a GitHub Actions build/test workflow.
+- Foundry unit tests for market, escrow, matching, FIFO/price priority, partial fills, cancellation, fees, batch atomicity, and AVL price-level deletion, plus a GitHub Actions build/test workflow.
 
 The branch is an early implementation. It has not yet been compiled or tested in this execution environment, audited, deployed, or verified on Monad. CI results must be checked after GitHub runs the workflow.
 
@@ -74,7 +74,7 @@ For each fill:
 
 The buyer's remaining reserve is recomputed from the unfilled quantity and its original limit price. Any excess, including price improvement, is released to the buyer. Cancellations release all remaining reserve. No ERC-20 transfer occurs inside the matching loop.
 
-Fee rates are snapshotted into each order at placement. The initial cap is 100 basis points per maker or taker fee. Both sides of a trade may pay a fee. Fee rounding and reserve buffers must remain covered by tests and independent review.
+Fee rates are snapshotted into each order at placement. The initial cap is 100 basis points per maker or taker fee. Both sides of a trade may pay a fee. Fees are accumulated separately for maker-role and taker-role fills to reduce fill-fragmentation rounding differences. Buyer reserves include a small rounding buffer that is consumed only if necessary and refunded when the order completes or is cancelled.
 
 ## 5. Bounded execution
 

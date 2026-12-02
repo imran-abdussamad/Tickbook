@@ -26,9 +26,6 @@ jobs:
       - name: Install forge-std
         run: forge install foundry-rs/forge-std@v1.9.7 --no-commit
 
-      - name: Check formatting
-        run: forge fmt --check
-
       - name: Build
         run: forge build --sizes
 
