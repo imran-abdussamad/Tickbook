@@ -2,30 +2,33 @@
 
 **An on-chain central limit order book built for Monad.**
 
-Tickbook is a spot-trading project for ERC-20 token pairs such as WETH/USDC. Its goal is to provide fully on-chain price-time priority matching, partial fills, order cancellation, batch order submission, and a live trading interface.
+Tickbook is a spot-trading project for ERC-20 token pairs such as WETH/USDC. It is designed around fully on-chain price-time priority matching, partial fills, order cancellation, bounded batch order submission, and a live trading interface.
 
-## Current implementation status
+## Current implementation
 
-The initial development branch contains:
+The development branch includes:
 
-- the proposed protocol architecture;
-- a Foundry project configuration;
-- an initial market registry;
-- an ERC-20 deposit and withdrawal balance ledger;
-- starter unit tests and a Solidity CI workflow.
+- an AVL price index for active bid and ask levels;
+- FIFO order queues at each price;
+- GTC and IOC limit orders;
+- maker-price matching with partial fills;
+- internal ERC-20 escrow accounting and withdrawals;
+- cancellation, self-trade prevention, and bounded atomic batches;
+- maker/taker fee snapshots and settlement events;
+- Foundry tests and a GitHub Actions workflow.
 
-The order book, matching engine, order lifecycle, and production deployment are not implemented yet. No live contract addresses are published.
+The contracts are early-stage and have not yet been audited or deployed. No live contract addresses are published. The frontend and indexer are not implemented in this branch.
 
 ## Architecture
 
-Read [the Tickbook architecture](docs/architecture.md) for the proposed market model, price representation, matching rules, custody and settlement design, security requirements, and implementation sequence.
+See [docs/architecture.md](docs/architecture.md) for the market model, matching rules, AVL/FIFO data structures, settlement, security assumptions, and implementation plan.
 
 ## Development
 
 Requirements:
 
 - [Foundry](https://book.getfoundry.sh/)
-- Solidity compiler 0.8.28 (installed by Foundry)
+- Solidity compiler 0.8.28
 - OpenZeppelin Contracts 5.2.0
 - forge-std 1.9.7
 
@@ -36,14 +39,12 @@ forge install OpenZeppelin/openzeppelin-contracts@v5.2.0
 forge install foundry-rs/forge-std@v1.9.7
 ```
 
-Build and run tests:
+Build and test:
 
 ```bash
-forge build
-forge test -vvv
 forge fmt --check
+forge build --sizes
+forge test -vvv
 ```
 
-## Important
-
-The current code is an early development foundation, not an audited or production-ready exchange. Use test tokens and local/test networks only until the matching engine, invariant tests, security review, and deployment verification are complete.
+Use test tokens and local/test networks only. The matching engine requires successful CI, invariant testing, gas benchmarking, and independent security review before production use.

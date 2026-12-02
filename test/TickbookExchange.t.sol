@@ -11,7 +11,14 @@ contract TickbookExchangeTest is Test {
     MockERC20 internal quoteToken;
 
     address internal alice = makeAddr("alice");
+    address internal bob = makeAddr("bob");
+    address internal carol = makeAddr("carol");
+
     bytes32 internal marketId;
+    uint128 internal constant ONE_BASE = 1e18;
+    uint128 internal constant PRICE_3000 = 3_000_000_000;
+    uint128 internal constant PRICE_2900 = 2_900_000_000;
+    uint128 internal constant PRICE_3100 = 3_100_000_000;
 
     function setUp() public {
         exchange = new TickbookExchange(address(this));
@@ -52,28 +59,17 @@ contract TickbookExchangeTest is Test {
     }
 
     function testDepositCreditsAvailableBalance() public {
-        uint256 amount = 3e18;
-        baseToken.mint(alice, amount);
+        _deposit(alice, baseToken, 3e18);
 
-        vm.startPrank(alice);
-        baseToken.approve(address(exchange), amount);
-        exchange.deposit(address(baseToken), amount);
-        vm.stopPrank();
-
-        assertEq(exchange.availableBalances(alice, address(baseToken)), amount);
-        assertEq(baseToken.balanceOf(address(exchange)), amount);
+        assertEq(exchange.availableBalances(alice, address(baseToken)), 3e18);
+        assertEq(baseToken.balanceOf(address(exchange)), 3e18);
     }
 
     function testWithdrawReturnsAvailableFunds() public {
-        uint256 depositAmount = 3e6;
-        uint256 withdrawAmount = 1e6;
-        quoteToken.mint(alice, depositAmount);
+        _deposit(alice, quoteToken, 3e6);
 
-        vm.startPrank(alice);
-        quoteToken.approve(address(exchange), depositAmount);
-        exchange.deposit(address(quoteToken), depositAmount);
-        exchange.withdraw(address(quoteToken), withdrawAmount);
-        vm.stopPrank();
+        vm.prank(alice);
+        exchange.withdraw(address(quoteToken), 1e6);
 
         assertEq(exchange.availableBalances(alice, address(quoteToken)), 2e6);
         assertEq(quoteToken.balanceOf(alice), 1e6);
@@ -81,27 +77,20 @@ contract TickbookExchangeTest is Test {
     }
 
     function testWithdrawStillWorksWhenTradingIsPaused() public {
-        uint256 amount = 1e6;
-        quoteToken.mint(alice, amount);
-
-        vm.startPrank(alice);
-        quoteToken.approve(address(exchange), amount);
-        exchange.deposit(address(quoteToken), amount);
-        vm.stopPrank();
-
+        _deposit(alice, quoteToken, 1e6);
         exchange.pauseTrading();
 
         vm.prank(alice);
-        exchange.withdraw(address(quoteToken), amount);
+        exchange.withdraw(address(quoteToken), 1e6);
 
         assertEq(exchange.availableBalances(alice, address(quoteToken)), 0);
-        assertEq(quoteToken.balanceOf(alice), amount);
+        assertEq(quoteToken.balanceOf(alice), 1e6);
     }
 
     function testDepositIsBlockedWhenTradingIsPaused() public {
         exchange.pauseTrading();
-
         quoteToken.mint(alice, 1e6);
+
         vm.startPrank(alice);
         quoteToken.approve(address(exchange), 1e6);
         vm.expectRevert();
@@ -164,5 +153,486 @@ contract TickbookExchangeTest is Test {
         vm.prank(alice);
         vm.expectRevert();
         exchange.setTokenConfig(address(baseToken), 18, false);
+    }
+
+    function testCrossingOrdersMatchAndSettleBalances() public {
+        _deposit(alice, baseToken, ONE_BASE);
+        _deposit(bob, quoteToken, 3e9);
+
+        vm.prank(alice);
+        uint256 askId = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(bob);
+        uint256 bidId = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        TickbookExchange.Order memory ask = exchange.getOrder(askId);
+        TickbookExchange.Order memory bid = exchange.getOrder(bidId);
+
+        assertEq(uint256(ask.status), uint256(TickbookExchange.OrderStatus.Filled));
+        assertEq(uint256(bid.status), uint256(TickbookExchange.OrderStatus.Filled));
+        assertEq(exchange.availableBalances(bob, address(baseToken)), ONE_BASE);
+        assertEq(exchange.availableBalances(alice, address(quoteToken)), 3e9);
+        assertEq(exchange.lockedBalances(alice, address(baseToken)), 0);
+        assertEq(exchange.lockedBalances(bob, address(quoteToken)), 0);
+    }
+
+    function testPartialFillLeavesMakerOrderAtItsPriceLevel() public {
+        _deposit(alice, baseToken, 2e18);
+        _deposit(bob, quoteToken, 3e9);
+
+        vm.prank(alice);
+        uint256 askId = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            2e18,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(bob);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        TickbookExchange.Order memory ask = exchange.getOrder(askId);
+        (bool exists, uint128 bestPrice, uint256 totalBase, uint64 count) =
+            exchange.getBestPrice(marketId, TickbookExchange.Side.Sell);
+
+        assertTrue(exists);
+        assertEq(bestPrice, PRICE_3000);
+        assertEq(totalBase, ONE_BASE);
+        assertEq(count, 1);
+        assertEq(ask.remainingBaseAmount, ONE_BASE);
+        assertTrue(ask.resting);
+        assertEq(exchange.lockedBalances(alice, address(baseToken)), ONE_BASE);
+        assertEq(exchange.availableBalances(alice, address(quoteToken)), 3e9);
+    }
+
+    function testLowestAskHasPricePriority() public {
+        _deposit(alice, baseToken, ONE_BASE);
+        _deposit(carol, baseToken, ONE_BASE);
+        _deposit(bob, quoteToken, 3e9);
+
+        vm.prank(alice);
+        uint256 highAsk = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(carol);
+        uint256 lowAsk = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_2900,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(bob);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        assertEq(
+            uint256(exchange.getOrder(lowAsk).status),
+            uint256(TickbookExchange.OrderStatus.Filled)
+        );
+        assertEq(
+            uint256(exchange.getOrder(highAsk).status),
+            uint256(TickbookExchange.OrderStatus.Open)
+        );
+        assertEq(exchange.availableBalances(bob, address(quoteToken)), 100_000_000);
+    }
+
+    function testFIFOIsPreservedAtTheSamePrice() public {
+        _deposit(alice, baseToken, ONE_BASE);
+        _deposit(carol, baseToken, ONE_BASE);
+        _deposit(bob, quoteToken, 3e9);
+
+        vm.prank(alice);
+        uint256 firstAsk = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(carol);
+        uint256 secondAsk = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(bob);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        assertEq(
+            uint256(exchange.getOrder(firstAsk).status),
+            uint256(TickbookExchange.OrderStatus.Filled)
+        );
+        assertEq(
+            uint256(exchange.getOrder(secondAsk).status),
+            uint256(TickbookExchange.OrderStatus.Open)
+        );
+        (uint256 head,, uint256 totalBase, uint64 count) =
+            exchange.getPriceLevel(marketId, TickbookExchange.Side.Sell, PRICE_3000);
+        assertEq(head, secondAsk);
+        assertEq(totalBase, ONE_BASE);
+        assertEq(count, 1);
+    }
+
+    function testPriceImprovementIsReturnedToBuyer() public {
+        _deposit(alice, baseToken, ONE_BASE);
+        _deposit(bob, quoteToken, 3e9);
+
+        vm.prank(alice);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_2900,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(bob);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        assertEq(exchange.availableBalances(bob, address(quoteToken)), 100_000_000);
+    }
+
+    function testCancellationReleasesRemainingBaseReserve() public {
+        _deposit(alice, baseToken, ONE_BASE);
+
+        vm.prank(alice);
+        uint256 orderId = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(alice);
+        exchange.cancelOrder(orderId);
+
+        TickbookExchange.Order memory order = exchange.getOrder(orderId);
+        assertEq(uint256(order.status), uint256(TickbookExchange.OrderStatus.Cancelled));
+        assertEq(order.remainingBaseAmount, 0);
+        assertFalse(order.resting);
+        assertEq(exchange.availableBalances(alice, address(baseToken)), ONE_BASE);
+        assertEq(exchange.lockedBalances(alice, address(baseToken)), 0);
+    }
+
+    function testIOCRemainderDoesNotRestAndReserveIsReturned() public {
+        _deposit(bob, quoteToken, 3e9);
+
+        vm.prank(bob);
+        uint256 orderId = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.IOC
+        );
+
+        TickbookExchange.Order memory order = exchange.getOrder(orderId);
+        assertEq(uint256(order.status), uint256(TickbookExchange.OrderStatus.Cancelled));
+        assertEq(order.remainingBaseAmount, 0);
+        assertFalse(order.resting);
+        assertEq(exchange.availableBalances(bob, address(quoteToken)), 3e9);
+        assertEq(exchange.lockedBalances(bob, address(quoteToken)), 0);
+    }
+
+    function testSelfTradePreventionCancelsIncomingOrder() public {
+        _deposit(alice, baseToken, ONE_BASE);
+        _deposit(alice, quoteToken, 3e9);
+
+        vm.prank(alice);
+        uint256 askId = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(alice);
+        uint256 bidId = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        assertEq(
+            uint256(exchange.getOrder(askId).status),
+            uint256(TickbookExchange.OrderStatus.Open)
+        );
+        assertEq(
+            uint256(exchange.getOrder(bidId).status),
+            uint256(TickbookExchange.OrderStatus.Cancelled)
+        );
+        assertEq(exchange.lockedBalances(alice, address(baseToken)), ONE_BASE);
+        assertEq(exchange.availableBalances(alice, address(quoteToken)), 3e9);
+    }
+
+    function testBuyOrderCanRestAndBeFilledByIncomingSell() public {
+        _deposit(bob, quoteToken, 3e9);
+        _deposit(alice, baseToken, ONE_BASE);
+
+        vm.prank(bob);
+        uint256 bidId = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(alice);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        assertEq(
+            uint256(exchange.getOrder(bidId).status),
+            uint256(TickbookExchange.OrderStatus.Filled)
+        );
+        assertEq(exchange.availableBalances(bob, address(baseToken)), ONE_BASE);
+        assertEq(exchange.availableBalances(alice, address(quoteToken)), 3e9);
+    }
+
+    function testMakerAndTakerFeesAreCreditedToFeeRecipient() public {
+        exchange.setMarketFees(marketId, 100, 100);
+        uint256 quoteReserve = 3e9 + 30_000_000 + 2;
+        _deposit(alice, baseToken, ONE_BASE);
+        _deposit(bob, quoteToken, quoteReserve);
+
+        vm.prank(alice);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(bob);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        assertEq(exchange.availableBalances(alice, address(quoteToken)), 2_970_000_000);
+        assertEq(exchange.availableBalances(address(this), address(quoteToken)), 60_000_000);
+        assertEq(exchange.availableBalances(bob, address(quoteToken)), 2);
+        assertEq(exchange.lockedBalances(bob, address(quoteToken)), 0);
+    }
+
+    function testBestAskMovesAfterPriceLevelCancellation() public {
+        _deposit(alice, baseToken, ONE_BASE);
+        _deposit(bob, baseToken, ONE_BASE);
+        _deposit(carol, baseToken, ONE_BASE);
+
+        vm.prank(alice);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(bob);
+        uint256 lowestAsk = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_2900,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(carol);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3100,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        vm.prank(bob);
+        exchange.cancelOrder(lowestAsk);
+
+        (bool exists, uint128 bestPrice,,) =
+            exchange.getBestPrice(marketId, TickbookExchange.Side.Sell);
+        assertTrue(exists);
+        assertEq(bestPrice, PRICE_3000);
+    }
+
+    function testBatchOrderFailureRevertsAllEarlierOrders() public {
+        _deposit(alice, baseToken, 2e18);
+
+        TickbookExchange.OrderRequest[] memory requests =
+            new TickbookExchange.OrderRequest[](2);
+        requests[0] = TickbookExchange.OrderRequest({
+            marketId: marketId,
+            side: TickbookExchange.Side.Sell,
+            priceX18: PRICE_3000,
+            baseAmount: uint128(ONE_BASE),
+            timeInForce: TickbookExchange.TimeInForce.GTC
+        });
+        requests[1] = TickbookExchange.OrderRequest({
+            marketId: bytes32(uint256(123)),
+            side: TickbookExchange.Side.Sell,
+            priceX18: PRICE_3000,
+            baseAmount: uint128(ONE_BASE),
+            timeInForce: TickbookExchange.TimeInForce.GTC
+        });
+
+        vm.prank(alice);
+        vm.expectRevert(TickbookExchange.InvalidMarket.selector);
+        exchange.placeLimitOrders(requests);
+
+        assertEq(exchange.nextOrderId(), 1);
+        assertEq(exchange.availableBalances(alice, address(baseToken)), 2e18);
+        assertEq(exchange.lockedBalances(alice, address(baseToken)), 0);
+    }
+
+    function testDisabledMarketStillAllowsCancellation() public {
+        _deposit(alice, baseToken, ONE_BASE);
+
+        vm.prank(alice);
+        uint256 orderId = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        exchange.setMarketStatus(marketId, false);
+
+        vm.prank(alice);
+        exchange.cancelOrder(orderId);
+
+        assertEq(exchange.availableBalances(alice, address(baseToken)), ONE_BASE);
+    }
+
+    function testCannotPlaceAnOrderOnDisabledMarket() public {
+        exchange.setMarketStatus(marketId, false);
+        _deposit(alice, baseToken, ONE_BASE);
+
+        vm.prank(alice);
+        vm.expectRevert(TickbookExchange.MarketDisabled.selector);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+    }
+
+    function testMatchLimitRevertsRatherThanRestingAcrossBook() public {
+        _deposit(alice, baseToken, 22e18);
+        _deposit(bob, quoteToken, 22 * 3e9);
+
+        for (uint256 i; i < 21; ++i) {
+            vm.prank(alice);
+            exchange.placeLimitOrder(
+                marketId,
+                TickbookExchange.Side.Sell,
+                PRICE_3000,
+                uint128(ONE_BASE),
+                TickbookExchange.TimeInForce.GTC
+            );
+        }
+
+        vm.prank(bob);
+        vm.expectRevert(TickbookExchange.MatchingLimitExceeded.selector);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            uint128(21e18),
+            TickbookExchange.TimeInForce.GTC
+        );
+    }
+
+    function testWithdrawalsAndCancellationsRemainAvailableWhenPaused() public {
+        _deposit(alice, baseToken, ONE_BASE);
+        vm.prank(alice);
+        uint256 orderId = exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        exchange.pauseTrading();
+
+        vm.prank(alice);
+        exchange.cancelOrder(orderId);
+        vm.prank(alice);
+        exchange.withdraw(address(baseToken), ONE_BASE);
+
+        assertEq(baseToken.balanceOf(alice), ONE_BASE);
+    }
+
+    function _deposit(address user, MockERC20 token, uint256 amount) internal {
+        token.mint(user, amount);
+        vm.startPrank(user);
+        token.approve(address(exchange), amount);
+        exchange.deposit(address(token), amount);
+        vm.stopPrank();
     }
 }
