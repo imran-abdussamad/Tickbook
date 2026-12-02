@@ -24,6 +24,7 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
     uint8 public constant MAX_TOKEN_DECIMALS = 18;
     uint256 public constant MAX_BATCH_ORDERS = 10;
     uint256 public constant MAX_MATCHES_PER_ORDER = 20;
+    uint8 public constant MAX_DEPTH_LEVELS = 50;
     uint256 private constant FEE_ROUNDING_BUFFER = 2;
 
     enum Side {
@@ -142,6 +143,8 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
     error EmptyBatch();
     error BatchTooLarge();
     error MatchingLimitExceeded();
+    error InvalidDepth();
+    error DepthTooLarge();
     error BookInvariantViolation();
     error ZeroQuoteFill();
 
@@ -457,6 +460,43 @@ contract TickbookExchange is Ownable2Step, ReentrancyGuard, Pausable {
             level.totalBaseAmount,
             level.orderCount
         );
+    }
+
+
+    /// @notice Return bounded aggregated depth, best price first for the selected side.
+    /// @dev Bids are returned highest-to-lowest; asks are returned lowest-to-highest.
+    function getDepth(bytes32 marketId, Side side, uint8 maxLevels)
+        external
+        view
+        returns (
+            uint128[] memory prices,
+            uint256[] memory totalBaseAmounts,
+            uint64[] memory orderCounts,
+            uint8 levelsReturned
+        )
+    {
+        if (_markets[marketId].baseToken == address(0)) revert InvalidMarket();
+        if (maxLevels == 0) revert InvalidDepth();
+        if (maxLevels > MAX_DEPTH_LEVELS) revert DepthTooLarge();
+
+        prices = new uint128[](maxLevels);
+        totalBaseAmounts = new uint256[](maxLevels);
+        orderCounts = new uint64[](maxLevels);
+
+        TickbookPriceTree.Tree storage tree = _priceTrees[marketId][side];
+        uint128 cursor = side == Side.Buy ? tree.last() : tree.first();
+
+        while (cursor != 0 && levelsReturned < maxLevels) {
+            PriceLevel storage level = _priceLevels[marketId][side][cursor];
+            prices[levelsReturned] = cursor;
+            totalBaseAmounts[levelsReturned] = level.totalBaseAmount;
+            orderCounts[levelsReturned] = level.orderCount;
+            ++levelsReturned;
+
+            cursor = side == Side.Buy
+                ? tree.nextLower(cursor)
+                : tree.nextHigher(cursor);
+        }
     }
 
     function _placeLimitOrder(OrderRequest memory request, address trader)

@@ -11,6 +11,7 @@ The development branch includes:
 - an AVL price index for active bid and ask levels;
 - FIFO order queues at each price;
 - GTC and IOC limit orders;
+- bounded aggregated bid/ask depth reads;
 - maker-price matching with partial fills;
 - internal ERC-20 escrow accounting and withdrawals;
 - cancellation, self-trade prevention, and bounded atomic batches;

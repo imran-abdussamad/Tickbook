@@ -13,6 +13,7 @@ Tickbook is a spot exchange for explicitly configured ERC-20 pairs such as WETH/
 - Internal available and locked balance ledgers.
 - AVL price index for active bid and ask price levels.
 - FIFO doubly linked order queues at each price.
+- Bounded aggregated order-book depth reads, best price first.
 - GTC and IOC limit orders.
 - Price-time priority matching at the resting maker price.
 - Partial fills, order cancellation, self-trade prevention, and bounded atomic order batches.

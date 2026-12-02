@@ -761,6 +761,93 @@ contract TickbookExchangeTest is Test {
         assertEq(exchange.availableBalances(bob, address(quoteToken)), 100_000_000);
     }
 
+
+    function testAskDepthIsAscendingAndBounded() public {
+        _deposit(alice, baseToken, ONE_BASE);
+        _deposit(bob, baseToken, ONE_BASE);
+        _deposit(carol, baseToken, ONE_BASE);
+
+        vm.prank(alice);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+        vm.prank(bob);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_2900,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+        vm.prank(carol);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Sell,
+            PRICE_3100,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        (uint128[] memory prices, uint256[] memory quantities, uint64[] memory counts, uint8 n) =
+            exchange.getDepth(marketId, TickbookExchange.Side.Sell, 2);
+        assertEq(n, 2);
+        assertEq(prices[0], PRICE_2900);
+        assertEq(prices[1], PRICE_3000);
+        assertEq(quantities[0], ONE_BASE);
+        assertEq(counts[0], 1);
+    }
+
+    function testBidDepthIsDescending() public {
+        _deposit(alice, quoteToken, 3e9);
+        _deposit(bob, quoteToken, 2_900_000_000);
+        _deposit(carol, quoteToken, 3_100_000_000);
+
+        vm.prank(alice);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3000,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+        vm.prank(bob);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_2900,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+        vm.prank(carol);
+        exchange.placeLimitOrder(
+            marketId,
+            TickbookExchange.Side.Buy,
+            PRICE_3100,
+            ONE_BASE,
+            TickbookExchange.TimeInForce.GTC
+        );
+
+        (uint128[] memory prices,,, uint8 n) =
+            exchange.getDepth(marketId, TickbookExchange.Side.Buy, 3);
+        assertEq(n, 3);
+        assertEq(prices[0], PRICE_3100);
+        assertEq(prices[1], PRICE_3000);
+        assertEq(prices[2], PRICE_2900);
+    }
+
+    function testDepthRejectsUnboundedRequests() public {
+        vm.expectRevert(TickbookExchange.DepthTooLarge.selector);
+        exchange.getDepth(
+            marketId,
+            TickbookExchange.Side.Buy,
+            exchange.MAX_DEPTH_LEVELS() + 1
+        );
+    }
+
     function _deposit(address user, MockERC20 token, uint256 amount) internal {
         token.mint(user, amount);
         vm.startPrank(user);

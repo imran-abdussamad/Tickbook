@@ -64,6 +64,41 @@ library TickbookPriceTree {
         return self.nodes[cursor].key;
     }
 
+
+    function nextHigher(Tree storage self, uint128 key)
+        internal
+        view
+        returns (uint128 candidate)
+    {
+        uint64 cursor = self.root;
+        while (cursor != 0) {
+            Node storage node = self.nodes[cursor];
+            if (node.key > key) {
+                candidate = node.key;
+                cursor = node.left;
+            } else {
+                cursor = node.right;
+            }
+        }
+    }
+
+    function nextLower(Tree storage self, uint128 key)
+        internal
+        view
+        returns (uint128 candidate)
+    {
+        uint64 cursor = self.root;
+        while (cursor != 0) {
+            Node storage node = self.nodes[cursor];
+            if (node.key < key) {
+                candidate = node.key;
+                cursor = node.right;
+            } else {
+                cursor = node.left;
+            }
+        }
+    }
+
     function contains(Tree storage self, uint128 key) internal view returns (bool) {
         return self.index[key] != 0;
     }
