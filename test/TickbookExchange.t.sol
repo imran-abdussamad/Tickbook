@@ -840,12 +840,9 @@ contract TickbookExchangeTest is Test {
     }
 
     function testDepthRejectsUnboundedRequests() public {
+        uint8 tooManyLevels = exchange.MAX_DEPTH_LEVELS() + 1;
         vm.expectRevert(TickbookExchange.DepthTooLarge.selector);
-        exchange.getDepth(
-            marketId,
-            TickbookExchange.Side.Buy,
-            exchange.MAX_DEPTH_LEVELS() + 1
-        );
+        exchange.getDepth(marketId, TickbookExchange.Side.Buy, tooManyLevels);
     }
 
     function _deposit(address user, MockERC20 token, uint256 amount) internal {
